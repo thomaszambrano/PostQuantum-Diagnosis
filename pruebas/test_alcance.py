@@ -171,3 +171,39 @@ def test_registra_tanto_lo_permitido_como_lo_denegado(control):
     assert all(e["accion"] == "comprobacion_de_alcance" for e in entradas)
     # Cada entrada debe poder vincularse al documento de autorización.
     assert all(e["autorizacion"] for e in entradas)
+
+
+# --- Ramas de validacion que faltaban por cubrir ------------------------
+
+
+def test_rechaza_una_fecha_que_no_es_fecha(tmp_path):
+    ruta = tmp_path / "fecha_texto.toml"
+    ruta.write_text(
+        'cliente = "X"\nautorizacion = "C"\nresponsable = "r@x.co"\n'
+        'valido_desde = "2026-01-01"\nvalido_hasta = 2026-12-31\n'
+        'dominios = ["x.com"]\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ErrorDeAlcance, match="debe ser una fecha"):
+        Alcance.desde_archivo(ruta)
+
+
+def test_rechaza_una_entrada_de_dominio_que_no_es_texto(tmp_path):
+    ruta = tmp_path / "dominio_numero.toml"
+    ruta.write_text(
+        'cliente = "X"\nautorizacion = "C"\nresponsable = "r@x.co"\n'
+        "valido_desde = 2026-01-01\nvalido_hasta = 2026-12-31\n"
+        "dominios = [8080]\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ErrorDeAlcance, match="entrada de dominio inválida"):
+        Alcance.desde_archivo(ruta)
+
+
+def test_permitido_responde_sin_lanzar_excepcion(control):
+    assert control.permitido("ejemplo.com", hoy=HOY) is True
+    assert control.permitido("otraempresa.com", hoy=HOY) is False
+    assert control.permitido("https://ejemplo.com", hoy=HOY) is False
+    assert control.permitido("ejemplo.com", hoy=date(2030, 1, 1)) is False
+    # Incluso respondiendo sin excepción, toda consulta queda registrada.
+    assert len(control.auditoria.leer()) == 4

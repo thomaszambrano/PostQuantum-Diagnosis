@@ -63,6 +63,7 @@ def test_reconoce_firmas_poscuanticas(firma, esperado):
     assert firma_es_pq(firma) is esperado
 
 
+@pytest.mark.entorno
 def test_la_version_instalada_cumple_el_minimo():
     """Si esto falla, el producto daría falsos negativos (doc 03)."""
     version, _ = version_openssl()
@@ -143,3 +144,71 @@ def test_un_grupo_indeterminado_no_genera_hallazgo_de_exposicion():
     claves = {h.clave for h in hallazgos(resultado(grupo="<NULL>", clase_pqc="desconocido"))}
     assert "pqc_intercambio_clasico" not in claves
     assert "pqc_indeterminado" in claves
+
+
+# --- La herramienta insuficiente debe bloquear, no avisar ---------------
+
+
+@pytest.mark.parametrize("vieja", [(3, 0, 13), (3, 4, 9), (1, 1, 1), (3, 0, 0)])
+def test_se_niega_a_correr_con_openssl_por_debajo_del_minimo(monkeypatch, vieja):
+    """La propiedad que de verdad importa: con una herramienta que daría
+    falsos negativos, el escáner no corre. Comprobar la versión de la máquina
+    local no sirve en un CI, donde el runner no es la máquina del operador."""
+    from pqd.escaneres import tls as mod
+
+    monkeypatch.setattr(
+        mod, "version_openssl", lambda b="openssl": (vieja, f"OpenSSL {vieja}")
+    )
+    with pytest.raises(HerramientaInsuficiente, match="se requiere 3.5.0"):
+        mod._exigir_herramienta("openssl")
+
+
+@pytest.mark.parametrize("nueva", [(3, 5, 0), (3, 6, 5), (4, 0, 0)])
+def test_acepta_openssl_desde_el_minimo(monkeypatch, nueva):
+    from pqd.escaneres import tls as mod
+
+    monkeypatch.setattr(
+        mod, "version_openssl", lambda b="openssl": (nueva, f"OpenSSL {nueva}")
+    )
+    monkeypatch.setattr(mod.shutil, "which", lambda b: f"/usr/bin/{b}")
+    ruta, texto = mod._exigir_herramienta("openssl")
+    assert ruta == "/usr/bin/openssl"
+    assert "OpenSSL" in texto
+
+
+def test_falla_si_no_encuentra_el_binario(monkeypatch):
+    from pqd.escaneres import tls as mod
+
+    monkeypatch.setattr(mod.shutil, "which", lambda b: None)
+    with pytest.raises(HerramientaInsuficiente, match="no se encontró"):
+        mod.version_openssl("openssl")
+
+
+def test_un_escaneo_no_puede_empezar_fuera_del_alcance(monkeypatch, tmp_path):
+    """El orden importa: el alcance se valida ANTES de comprobar la
+    herramienta y antes de cualquier conexión."""
+    from datetime import date
+
+    from pqd.alcance import Alcance, ControlDeAlcance, ViolacionDeAlcance
+    from pqd.auditoria import Auditoria
+    from pqd.escaneres import tls as mod
+    from pqd.evidencia import AlmacenDeEvidencia
+
+    alcance = Alcance(
+        cliente="X",
+        autorizacion="C",
+        responsable="r@x.co",
+        valido_desde=date(2026, 1, 1),
+        valido_hasta=date(2026, 12, 31),
+        dominios=("autorizado.com",),
+    )
+    aud = Auditoria(tmp_path / "aud.jsonl")
+    ctl = ControlDeAlcance(alcance, aud)
+    alm = AlmacenDeEvidencia(tmp_path / "ev", aud)
+
+    def no_debe_llamarse(*a, **k):
+        raise AssertionError("se comprobó la herramienta antes del alcance")
+
+    monkeypatch.setattr(mod, "_exigir_herramienta", no_debe_llamarse)
+    with pytest.raises(ViolacionDeAlcance):
+        mod.revisar("ajeno.com", ctl, alm, hoy=date(2026, 6, 1))

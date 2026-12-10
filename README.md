@@ -58,3 +58,34 @@ documentación:
 
 > Los plazos, umbrales y precios de este plan son propuestas de trabajo, no datos
 > de mercado confirmados. Se ajustan con las entrevistas de la Fase 0.
+
+## Desarrollo
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+.venv/bin/pytest                      # toda la suite
+.venv/bin/pytest -m "not entorno"     # solo las herméticas, como el CI
+```
+
+El producto envuelve herramientas del sistema a propósito y **no tiene
+dependencias de ejecución**. Las revisiones reales necesitan OpenSSL 3.5 o
+superior: por debajo, un servidor que ya soporta intercambio híbrido se
+informa como clásico, y el código se niega a correr para no dar ese falso
+negativo.
+
+Las pruebas no tocan la red ni lanzan procesos. Un descuido que dejara una
+prueba escaneando un host real convertiría el CI en un escáner sin
+autorización escrita, así que el guardarraíl está en `pruebas/conftest.py` y lo
+impide por construcción. Una prueba que de verdad necesite el entorno se marca
+con `@pytest.mark.entorno` y el CI la excluye.
+
+### Criterios de aprobación del CI
+
+| Criterio | Por qué |
+| --- | --- |
+| Pruebas en Python 3.11 a 3.14 | 3.11 es el mínimo real: `tomllib` entró en la biblioteca estándar ahí |
+| `pqd/alcance.py` y `pqd/evidencia.py` al 100% de cobertura | Son los módulos donde viven las reglas no negociables. Una rama sin probar ahí es una vía para escanear fuera de la autorización o para que un hallazgo entre al informe sin evidencia |
+| El resto del paquete por encima del 90% | Umbral general |
+| El paquete se instala y se importa desde fuera del repositorio | Sin esto, un error de empaquetado solo aparece al desplegar |
+| Ninguna dependencia de ejecución | Una dependencia nueva debe ser una decisión, no el accidente de un commit |
+| Ningún dato de cliente versionado y reglas del `.gitignore` intactas | El repositorio es público y un informe de debilidades es información sensible |

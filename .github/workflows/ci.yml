@@ -1,0 +1,163 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Una rama que recibe varios empujones seguidos no deja corriendo los runs viejos.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    name: Pruebas · Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.11 es el mínimo real: tomllib entró en la biblioteca estándar ahí.
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Instalar
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[dev]'
+      - name: Pruebas, sin tocar la red
+        # Se excluyen las pruebas de entorno: aquí medirían el runner y no la
+        # máquina del operador. Lo que sí se exige es que el código se niegue a
+        # correr con una herramienta insuficiente, y eso se prueba simulada.
+        run: pytest -m "not entorno" -q
+
+  empaquetado:
+    name: El paquete se instala y se importa
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Instalar sin modo editable
+        run: |
+          python -m pip install --upgrade pip
+          pip install .
+      - name: Importar desde fuera del repositorio
+        # Desde /tmp no hay trucos de sys.path: si el paquete no quedó bien
+        # declarado, esto falla. Ya ocurrió una vez.
+        run: |
+          cd /tmp
+          python -c "import pqd, pqd.alcance, pqd.auditoria, pqd.evidencia, pqd.indicador, pqd.escaneres.tls; print('pqd', pqd.__version__)"
+      - name: Sin dependencias de ejecución
+        # El producto envuelve herramientas del sistema a propósito. Una
+        # dependencia nueva es una decisión, no un accidente de un commit.
+        run: |
+          deps=$(pip show pqd | sed -n 's/^Requires: *//p')
+          if [ -n "$deps" ]; then
+            echo "El paquete declara dependencias de ejecución: $deps"
+            echo "Si es intencional, actualice este paso del CI en el mismo commit."
+            exit 1
+          fi
+          echo "Ninguna dependencia de ejecución, como se espera."
+
+  reglas-no-negociables:
+    name: Cobertura de las reglas no negociables
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Instalar
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[dev]' coverage
+      - name: Medir
+        run: coverage run -m pytest -m "not entorno" -q
+      - name: El alcance y la evidencia deben estar cubiertos al 100%
+        # No es una meta de cobertura general: son los dos módulos donde viven
+        # las reglas que el plan declara no negociables. Una rama sin probar
+        # ahí es una vía para escanear fuera de la autorización o para que un
+        # hallazgo entre al informe sin evidencia.
+        run: |
+          coverage report --include="pqd/alcance.py,pqd/evidencia.py" -m --fail-under=100
+      - name: El resto del paquete, por encima del 90%
+        run: coverage report --include="pqd/*" -m --fail-under=90
+
+  datos-de-cliente:
+    name: Ningún dato de cliente en el repositorio
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Las reglas del .gitignore siguen en su lugar
+        # El repositorio es público y un informe de debilidades es información
+        # sensible (doc 06). Quitar una de estas líneas no puede pasar
+        # inadvertido.
+        run: |
+          faltan=0
+          for regla in '/alcances/*.toml' '/evidencia/' '/informes/' '/auditoria/'; do
+            if ! grep -qxF "$regla" .gitignore; then
+              echo "Falta la regla $regla en .gitignore"
+              faltan=1
+            fi
+          done
+          exit $faltan
+      - name: Ningún archivo versionado contiene datos de cliente
+        run: |
+          malos=$(git ls-files \
+            | grep -E '^(evidencia|informes|auditoria)/|^alcances/.*\.toml$|\.log$' \
+            | grep -v '^alcances/ejemplo\.toml$' || true)
+          if [ -n "$malos" ]; then
+            echo "Estos archivos no deben estar versionados:"
+            echo "$malos"
+            exit 1
+          fi
+          echo "Solo alcances/ejemplo.toml, como se espera."
+      - name: El alcance de ejemplo no apunta a un dominio real
+        # Un ejemplo copiado de un cliente real convertiría el repositorio
+        # público en una lista de objetivos.
+        run: |
+          if grep -qE '^\s*autorizacion\s*=\s*"CONTRATO-2026-000' alcances/ejemplo.toml \
+             && grep -q 'ejemplo\.com' alcances/ejemplo.toml; then
+            echo "El ejemplo sigue siendo ficticio."
+          else
+            echo "alcances/ejemplo.toml cambió: confirme que no contiene datos de un cliente real."
+            exit 1
+          fi
+
+  entorno-del-operador:
+    name: OpenSSL del runner (informativo)
+    runs-on: ubuntu-latest
+    # No bloquea: el runner no es la máquina donde se ejecutan las revisiones.
+    # Lo que bloquea es que el código se niegue a correr con una versión
+    # insuficiente, y eso lo cubre el job de pruebas.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - name: Versión y soporte de híbrido
+        run: |
+          openssl version
+          python3 - <<'EOF'
+          import re, subprocess
+          salida = subprocess.run(["openssl", "version"], capture_output=True, text=True).stdout
+          m = re.search(r"OpenSSL\s+(\d+)\.(\d+)\.(\d+)", salida)
+          version = tuple(map(int, m.groups())) if m else (0, 0, 0)
+          minimo = (3, 5, 0)
+          print(f"versión detectada: {version}, mínimo del producto: {minimo}")
+          if version < minimo:
+              print(
+                  "AVISO: este runner informaría como clásico un servidor que ya "
+                  "soporta intercambio híbrido. No afecta a las pruebas, pero la "
+                  "máquina que corra las revisiones reales necesita 3.5 o superior."
+              )
+          else:
+              print("Este runner serviría para revisiones reales.")
+          EOF
