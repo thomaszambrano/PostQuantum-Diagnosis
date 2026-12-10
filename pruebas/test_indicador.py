@@ -245,3 +245,150 @@ def test_los_niveles_estan_ordenados_de_menos_a_mas_avanzado():
         "hibrido",
     ]
     assert list(ind.reparto) == list(NIVELES)
+
+
+# --- La ausencia de dato no es un cambio de estado ------------------------
+#
+# `no_evaluable` es el nivel más bajo de la escalera, así que compararlo por
+# orden lo convierte en un escalón más y produce las dos afirmaciones falsas
+# que estas pruebas prohíben. No es una hipótesis: era el comportamiento de
+# `comparar` antes de estas pruebas.
+
+
+def test_un_host_que_este_mes_no_respondio_no_retrocedio():
+    """Decir "retrocedió de híbrido a no evaluable" es afirmar algo sobre la
+    configuración del host a partir de no haber podido leerla. El host puede
+    estar idéntico."""
+    c = comparar(indicador(res("a.com")), indicador(res("a.com", **CAIDO)))
+    cambio = c.cambios[0]
+
+    assert cambio.clase == "sin_dato"
+    assert not c.retrocesos
+    assert "no se pudo medir" in cambio.descripcion
+    assert "No se afirma nada" in cambio.descripcion
+    # Perder de vista un host que antes se medía sí se avisa, como lo que es.
+    assert c.merece_aviso
+
+
+def test_poder_medir_un_host_por_primera_vez_no_es_una_mejora():
+    """El mes pasado no había dato. Informar "mejoró a clásico" le dice al
+    cliente que algo progresó en un host que es vulnerable."""
+    c = comparar(
+        indicador(res("a.com", **CAIDO)),
+        indicador(res("a.com", **CLASICO)),
+    )
+    cambio = c.cambios[0]
+
+    assert cambio.clase == "primera_medida"
+    assert not c.mejoras
+    assert "No es una mejora" in cambio.descripcion
+
+
+def test_dos_meses_sin_poder_medir_no_piden_aviso():
+    c = comparar(indicador(res("a.com", **CAIDO)), indicador(res("a.com", **CAIDO)))
+
+    assert [x.clase for x in c.cambios] == ["sin_dato"]
+    assert "sigue sin poderse medir" in c.cambios[0].descripcion
+    assert not c.merece_aviso  # no es novedad: ya no se medía
+
+
+def test_rechaza_una_clase_de_cambio_inventada():
+    from pqd.indicador import CambioHost
+
+    with pytest.raises(ValueError):
+        CambioHost(
+            objetivo="a.com",
+            clase="empeoro_un_poco",
+            nivel_anterior="hibrido",
+            nivel_actual="clasico",
+        )
+
+
+# --- El delta de avance no se mueve porque cambió el denominador ----------
+
+
+def test_el_avance_no_sube_porque_un_host_dejo_de_responder():
+    """El caso que escondía la aritmética: dos hosts, uno híbrido y uno
+    clásico, avance 50%. Al mes siguiente el clásico no responde: el avance
+    crudo pasa a 100% y restar los dos porcentajes anuncia +50 puntos de
+    progreso sin que nadie haya tocado un servidor."""
+    antes = indicador(res("a.com"), res("b.com", **CLASICO))
+    despues = indicador(res("a.com"), res("b.com", **CAIDO))
+    c = comparar(antes, despues)
+
+    assert antes.avance == 50.0
+    assert despues.avance == 100.0  # el crudo de cada mes sigue disponible
+    assert c.delta_avance == 0.0  # pero el delta se calcula a.com contra a.com
+    assert c.base_comparable == ("a.com",)
+    assert c.fuera_de_comparacion == ("b.com",)
+
+
+def test_el_delta_tampoco_baja_porque_aparecio_un_host_nuevo():
+    antes = indicador(res("a.com"))
+    despues = indicador(res("a.com"), res("nuevo.com", **CLASICO))
+    c = comparar(antes, despues)
+
+    assert antes.avance == 100.0
+    assert despues.avance == 50.0
+    assert c.delta_avance == 0.0
+    assert c.base_comparable == ("a.com",)
+    # El host nuevo no desaparece del informe: se avisa aparte.
+    assert c.merece_aviso
+    assert [x.objetivo for x in c.nuevos] == ["nuevo.com"]
+
+
+def test_el_delta_real_sigue_apareciendo():
+    """La corrección no puede dejar ciego al indicador: un host que de verdad
+    retrocede tiene que mover el delta."""
+    antes = indicador(res("a.com"), res("b.com"))
+    despues = indicador(res("a.com"), res("b.com", **CLASICO))
+    c = comparar(antes, despues)
+
+    assert c.delta_avance == -50.0
+    assert [x.clase for x in c.retrocesos] == ["retroceso"]
+
+
+def test_sin_un_host_medido_en_los_dos_meses_no_hay_delta():
+    c = comparar(indicador(res("a.com")), indicador(res("b.com")))
+
+    assert c.base_comparable == ()
+    assert c.delta_avance is None
+
+
+def test_el_resumen_de_la_comparacion_no_esconde_lo_que_no_se_midio():
+    c = comparar(
+        indicador(res("a.com"), res("b.com", **CLASICO)),
+        indicador(res("a.com"), res("b.com", **CAIDO)),
+    )
+    r = c.resumen()
+
+    assert r["delta_avance"] == 0.0
+    assert r["base_comparable"] == ["a.com"]
+    assert r["fuera_de_comparacion"] == ["b.com"]
+    assert r["sin_dato"] and "no se pudo medir" in r["sin_dato"][0]
+    assert r["merece_aviso"] is True
+
+
+def test_cada_clase_de_cambio_se_describe_en_espanol_sin_afirmar_de_mas():
+    """Las siete clases tienen que tener texto: una clase sin descripción
+    llega al informe como `None` y nadie se entera hasta que el cliente lo
+    lee. Y ninguna puede decir que el host está bien."""
+    from pqd.indicador import CLASES
+
+    casos = [
+        comparar(indicador(res("a.com")), indicador(res("a.com"))),  # sin_cambio
+        comparar(indicador(res("a.com")), indicador(res("a.com", **CLASICO))),
+        comparar(indicador(res("a.com", **CLASICO)), indicador(res("a.com"))),
+        comparar(indicador(res("a.com")), indicador(res("b.com"))),  # nuevo y desaparecido
+        comparar(indicador(res("a.com")), indicador(res("a.com", **CAIDO))),
+        comparar(indicador(res("a.com", **CAIDO)), indicador(res("a.com"))),
+    ]
+    vistas = set()
+    for c in casos:
+        for cambio in c.cambios:
+            vistas.add(cambio.clase)
+            d = cambio.descripcion
+            assert d and cambio.objetivo in d
+            assert "seguro" not in d.lower()
+
+    assert vistas == set(CLASES)
