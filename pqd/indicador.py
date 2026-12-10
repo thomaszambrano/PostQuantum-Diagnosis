@@ -21,6 +21,12 @@ Tres reglas que sostienen la honestidad del indicador:
 3. Lo que no se pudo medir se cuenta a la vista. Sacar del denominador los
    hosts no evaluables es la forma más común en que una métrica de cobertura
    miente.
+4. En la comparación mes a mes, la ausencia de dato no es un cambio de
+   estado. Un host que este mes no respondió no retrocedió, y uno que el mes
+   pasado no respondió no mejoró al poder medirse. El delta de avance se
+   calcula solo sobre los hosts medidos en los dos meses, porque si no se
+   mueve cuando cambia el denominador y el informe anuncia un progreso que
+   nadie produjo.
 """
 
 from __future__ import annotations
@@ -245,12 +251,32 @@ class Indicador:
         )
 
 
+# Las clases de cambio. Las dos ultimas existen porque `no_evaluable` es el
+# nivel mas bajo de la escalera y eso tienta a tratarlo como un escalon mas:
+# un host que este mes no respondio parece haber "retrocedido" y uno que el
+# mes pasado no respondio parece haber "mejorado". Las dos lecturas son
+# falsas. No evaluable no es un estado del host, es la ausencia de dato.
+CLASES = (
+    "nuevo",
+    "desaparecido",
+    "mejora",
+    "retroceso",
+    "sin_cambio",
+    "sin_dato",
+    "primera_medida",
+)
+
+
 @dataclass(frozen=True)
 class CambioHost:
     objetivo: str
     clase: str
     nivel_anterior: str | None
     nivel_actual: str | None
+
+    def __post_init__(self) -> None:
+        if self.clase not in CLASES:
+            raise ValueError(f"clase de cambio desconocida: {self.clase!r}")
 
     @property
     def descripcion(self) -> str:
@@ -260,6 +286,20 @@ class CambioHost:
             return f"{self.objetivo}: ya no responde (antes {ETIQUETAS[self.nivel_anterior]})"
         if self.clase == "sin_cambio":
             return f"{self.objetivo}: sin cambios ({ETIQUETAS[self.nivel_actual]})"
+        if self.clase == "sin_dato":
+            if self.nivel_anterior == "no_evaluable":
+                return f"{self.objetivo}: sigue sin poderse medir"
+            return (
+                f"{self.objetivo}: este mes no se pudo medir (el mes pasado: "
+                f"{ETIQUETAS[self.nivel_anterior]}). No se afirma nada sobre "
+                "su estado actual."
+            )
+        if self.clase == "primera_medida":
+            return (
+                f"{self.objetivo}: se pudo medir y quedó en "
+                f"{ETIQUETAS[self.nivel_actual]}. No es una mejora: el mes "
+                "pasado no había dato con el que comparar."
+            )
         verbo = "mejoró" if self.clase == "mejora" else "retrocedió"
         return (
             f"{self.objetivo}: {verbo} de {ETIQUETAS[self.nivel_anterior]} "
@@ -292,10 +332,65 @@ class Comparacion:
         return tuple(c for c in self.cambios if c.clase == "desaparecido")
 
     @property
-    def delta_avance(self) -> float | None:
-        if self.anterior.avance is None or self.actual.avance is None:
+    def sin_dato(self) -> tuple[CambioHost, ...]:
+        """Hosts que este mes no se pudieron medir."""
+        return tuple(c for c in self.cambios if c.clase == "sin_dato")
+
+    @property
+    def primeras_medidas(self) -> tuple[CambioHost, ...]:
+        return tuple(c for c in self.cambios if c.clase == "primera_medida")
+
+    @property
+    def base_comparable(self) -> tuple[str, ...]:
+        """Hosts evaluables en los dos meses: los únicos que admiten un delta.
+
+        Sin esta restricción el avance se mueve porque cambió el denominador.
+        Con dos hosts, uno híbrido y uno clásico, el avance es 50%; si al mes
+        siguiente el clásico no responde, el avance sube a 100% y el informe
+        anuncia treinta y cinco puntos de progreso sin que nadie haya tocado
+        un servidor. Es la misma mentira que el docstring del módulo le
+        prohíbe al indicador, cometida en la comparación.
+        """
+        previos = {h.objetivo for h in self.anterior.evaluables}
+        vigentes = {h.objetivo for h in self.actual.evaluables}
+        return tuple(sorted(previos & vigentes))
+
+    @property
+    def fuera_de_comparacion(self) -> tuple[str, ...]:
+        """Hosts que aparecen en algún mes pero no en los dos como medibles."""
+        todos = {h.objetivo for h in self.anterior.hosts} | {
+            h.objetivo for h in self.actual.hosts
+        }
+        return tuple(sorted(todos - set(self.base_comparable)))
+
+    def _avance_de(self, ind: Indicador) -> float | None:
+        base = set(self.base_comparable)
+        if not base:
             return None
-        return round(self.actual.avance - self.anterior.avance, 1)
+        hosts = [h for h in ind.hosts if h.objetivo in base]
+        return round(100 * sum(1 for h in hosts if h.resistente) / len(hosts), 1)
+
+    @property
+    def avance_anterior_comparable(self) -> float | None:
+        return self._avance_de(self.anterior)
+
+    @property
+    def avance_actual_comparable(self) -> float | None:
+        return self._avance_de(self.actual)
+
+    @property
+    def delta_avance(self) -> float | None:
+        """Cuánto se movió el avance en los hosts medidos los dos meses.
+
+        `None` cuando ningún host se pudo medir en los dos, que es decir que
+        no hay delta que calcular. Los porcentajes de cada mes sobre todos sus
+        hosts evaluables siguen disponibles en `anterior.avance` y
+        `actual.avance`; lo que no se puede es restarlos.
+        """
+        antes, ahora = self.avance_anterior_comparable, self.avance_actual_comparable
+        if antes is None or ahora is None:
+            return None
+        return round(ahora - antes, 1)
 
     @property
     def merece_aviso(self) -> bool:
@@ -303,10 +398,27 @@ class Comparacion:
 
         Capa de datos para el issue #18: un retroceso es exactamente la alerta
         que nombra el doc 04 ("un certificado que vuelve a configuración
-        clásica"), y un host nuevo amplía la superficie expuesta. La decisión
-        fina de qué se avisa y cómo se redacta es del agente, no de aquí.
+        clásica"), y un host nuevo amplía la superficie expuesta. Perder la
+        medida de un host que antes se medía también se avisa, pero como lo
+        que es: se dejó de ver, no empeoró. La decisión fina de qué se avisa y
+        cómo se redacta es del agente, no de aquí.
         """
-        return bool(self.retrocesos or self.nuevos or self.desaparecidos)
+        perdidos = [c for c in self.sin_dato if c.nivel_anterior != "no_evaluable"]
+        return bool(self.retrocesos or self.nuevos or self.desaparecidos or perdidos)
+
+    def resumen(self) -> dict[str, Any]:
+        return {
+            "delta_avance": self.delta_avance,
+            "base_comparable": list(self.base_comparable),
+            "fuera_de_comparacion": list(self.fuera_de_comparacion),
+            "retrocesos": [c.descripcion for c in self.retrocesos],
+            "mejoras": [c.descripcion for c in self.mejoras],
+            "nuevos": [c.descripcion for c in self.nuevos],
+            "desaparecidos": [c.descripcion for c in self.desaparecidos],
+            "sin_dato": [c.descripcion for c in self.sin_dato],
+            "primeras_medidas": [c.descripcion for c in self.primeras_medidas],
+            "merece_aviso": self.merece_aviso,
+        }
 
 
 def comparar(anterior: Indicador, actual: Indicador) -> Comparacion:
@@ -320,6 +432,11 @@ def comparar(anterior: Indicador, actual: Indicador) -> Comparacion:
             clase = "nuevo"
         elif ahora is None:
             clase = "desaparecido"
+        elif not ahora.evaluable:
+            # Incluye el caso de que tampoco fuera evaluable antes.
+            clase = "sin_dato"
+        elif not antes.evaluable:
+            clase = "primera_medida"
         elif ahora.orden > antes.orden:
             clase = "mejora"
         elif ahora.orden < antes.orden:
