@@ -136,9 +136,13 @@ jobs:
   entorno-del-operador:
     name: OpenSSL del runner (informativo)
     runs-on: ubuntu-latest
-    # No bloquea: el runner no es la máquina donde se ejecutan las revisiones.
-    # Lo que bloquea es que el código se niegue a correr con una versión
-    # insuficiente, y eso lo cubre el job de pruebas.
+    # No bloquea, y la razón no es que el runner traiga una versión vieja: a
+    # diciembre de 2026 ubuntu-latest trae 3.5.5, por encima del mínimo. No
+    # bloquea porque la versión del runner no es una propiedad del producto y
+    # GitHub puede cambiar la imagen cuando quiera; atarle un criterio de
+    # aprobación haría que el CI se rompa por algo ajeno al código. Lo que sí
+    # bloquea es que el código se niegue a correr con una versión insuficiente,
+    # y eso lo cubren las pruebas con versiones simuladas.
     continue-on-error: true
     steps:
       - uses: actions/checkout@v5
