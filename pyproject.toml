@@ -19,3 +19,7 @@ packages = ["pqd", "pqd.escaneres"]
 
 [tool.pytest.ini_options]
 testpaths = ["pruebas"]
+addopts = "--strict-markers"
+markers = [
+  "entorno: necesita el entorno real (red o procesos). El CI las excluye: ahí medirían el runner y no la máquina del operador.",
+]
