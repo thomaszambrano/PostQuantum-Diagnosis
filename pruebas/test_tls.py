@@ -7,7 +7,7 @@ from pqd.escaneres.tls import (
     HerramientaInsuficiente,
     ResultadoTLS,
     _clasificar,
-    _firma_es_pq,
+    firma_es_pq,
     hallazgos,
     version_openssl,
 )
@@ -60,7 +60,7 @@ def test_clasifica_el_grupo(grupo, esperado):
     ],
 )
 def test_reconoce_firmas_poscuanticas(firma, esperado):
-    assert _firma_es_pq(firma) is esperado
+    assert firma_es_pq(firma) is esperado
 
 
 def test_la_version_instalada_cumple_el_minimo():
@@ -127,3 +127,19 @@ def test_host_inalcanzable_no_afirma_nada():
 def test_todo_hallazgo_lleva_evidencia():
     for h in hallazgos(resultado()):
         assert h.evidencia
+
+
+@pytest.mark.parametrize(
+    "centinela", ["<NULL>", "NULL", "(null)", "none", "(NONE)", "-", "unknown", " <null> "]
+)
+def test_un_centinela_de_openssl_no_se_toma_por_grupo_clasico(centinela):
+    """Bug encontrado contra un host real: openssl informó "<NULL>" como grupo
+    negociado y se clasificaba como clásico, afirmando una exposición que no
+    se había observado."""
+    assert _clasificar(centinela) == "desconocido"
+
+
+def test_un_grupo_indeterminado_no_genera_hallazgo_de_exposicion():
+    claves = {h.clave for h in hallazgos(resultado(grupo="<NULL>", clase_pqc="desconocido"))}
+    assert "pqc_intercambio_clasico" not in claves
+    assert "pqc_indeterminado" in claves

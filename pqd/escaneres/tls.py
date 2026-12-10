@@ -34,6 +34,11 @@ GRUPOS_HIBRIDOS = {
 }
 GRUPOS_PQ_PUROS = {"mlkem512", "mlkem768", "mlkem1024"}
 
+# Valores con los que openssl informa que NO supo decir el grupo. Tomarlos por
+# un grupo clásico afirmaría "su intercambio es clásico" sin haberlo observado,
+# que es el falso positivo más caro del producto.
+GRUPOS_SIN_DATO = {"", "null", "(null)", "none", "(none)", "-", "unknown"}
+
 # Firmas poscuánticas normalizadas por el NIST.
 FIRMAS_PQ = ("mldsa", "ml-dsa", "dilithium", "slhdsa", "slh-dsa", "sphincs", "falcon")
 
@@ -90,6 +95,9 @@ def _exigir_herramienta(binario: str) -> tuple[str, str]:
 def _clasificar(grupo: str | None) -> str:
     if not grupo:
         return "desconocido"
+    # openssl puede imprimir "<NULL>" u otro centinela en vez del grupo.
+    if grupo.strip().strip("<>").lower() in GRUPOS_SIN_DATO:
+        return "desconocido"
     g = grupo.replace("_", "").replace("-", "").lower()
     if g in GRUPOS_HIBRIDOS:
         return "hibrido"
@@ -100,7 +108,7 @@ def _clasificar(grupo: str | None) -> str:
     return "clasico"
 
 
-def _firma_es_pq(firma: str | None) -> bool:
+def firma_es_pq(firma: str | None) -> bool:
     if not firma:
         return False
     f = firma.replace("_", "").replace("-", "").lower()
@@ -273,7 +281,7 @@ def hallazgos(r: ResultadoTLS) -> list[Hallazgo]:
         )
 
     firma = r.firma_certificado or r.firma_par
-    if firma and not _firma_es_pq(firma):
+    if firma and not firma_es_pq(firma):
         out.append(
             Hallazgo(
                 clave="pqc_firma_clasica",
