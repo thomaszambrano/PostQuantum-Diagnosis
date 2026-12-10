@@ -18,6 +18,7 @@ from datetime import date
 
 from ..alcance import ControlDeAlcance
 from ..evidencia import AlmacenDeEvidencia, Hallazgo
+from .texto import cortado
 
 OPENSSL_MINIMO = (3, 5, 0)
 ESPERA = 20
@@ -65,6 +66,7 @@ class ResultadoTLS:
     firma_certificado: str | None
     clase_pqc: str
     evidencia: str
+    saludo_cortado: bool = False
 
 
 def version_openssl(binario: str = "openssl") -> tuple[tuple[int, int, int], str]:
@@ -80,7 +82,7 @@ def version_openssl(binario: str = "openssl") -> tuple[tuple[int, int, int], str
     return (int(m[1]), int(m[2]), int(m[3])), salida
 
 
-def _exigir_herramienta(binario: str) -> tuple[str, str]:
+def exigir_herramienta(binario: str) -> tuple[str, str]:
     version, texto = version_openssl(binario)
     if version < OPENSSL_MINIMO:
         minimo = ".".join(map(str, OPENSSL_MINIMO))
@@ -123,49 +125,55 @@ def revisar(
     puerto: int = 443,
     binario: str = "openssl",
     hoy: date | None = None,
+    **opciones_de_captura,
 ) -> ResultadoTLS:
-    """Revisa un objetivo autorizado. El alcance se valida antes de conectar."""
-    nombre = control.exigir(objetivo, hoy=hoy)
-    ruta_openssl, version_texto = _exigir_herramienta(binario)
+    """Revisa un objetivo autorizado. El alcance se valida antes de conectar.
 
-    argumentos = [
-        ruta_openssl,
-        "s_client",
-        "-connect",
-        f"{nombre}:{puerto}",
-        "-servername",
-        nombre,
-        "-showcerts",
-    ]
-    try:
-        proc = subprocess.run(
-            argumentos,
-            input="",
-            capture_output=True,
-            text=True,
-            timeout=ESPERA,
-        )
-        salida, error, codigo = proc.stdout, proc.stderr, proc.returncode
-    except subprocess.TimeoutExpired:
-        salida, error, codigo = "", f"sin respuesta en {ESPERA}s", 124
+    La captura y los reintentos viven en `saludo.capturar`, para que esta
+    revisión y la de certificados puedan compartir un solo saludo. Ver el
+    encabezado de ese módulo y el issue #20.
+    """
+    from .saludo import capturar  # aquí, porque saludo importa de este módulo
 
-    ev = almacen.guardar(
-        herramienta="openssl s_client",
-        version_herramienta=version_texto,
-        argumentos=tuple(argumentos[1:]),
-        objetivo=nombre,
-        codigo_salida=codigo,
-        salida=salida,
-        error=error,
+    s = capturar(
+        objetivo,
+        control,
+        almacen,
+        puerto=puerto,
+        binario=binario,
+        hoy=hoy,
+        **opciones_de_captura,
     )
+    return analizar_saludo(s.salida, s.objetivo, s.evidencia, binario=binario)
 
+
+def analizar_saludo(
+    salida: str, objetivo: str, evidencia: str, *, binario: str = "openssl"
+) -> ResultadoTLS:
+    """Analiza una captura de saludo que ya se tiene. No toca la red.
+
+    El certificado se lee con `openssl x509` sobre el PEM que ya venía en la
+    captura: es un proceso local, no una segunda conexión.
+
+    No se exige openssl 3.5 aquí. El mínimo existe porque una versión vieja
+    informaría como clásico un servidor que ya negocia híbrido, y eso se
+    decide al capturar, no al leer: `saludo.capturar` lo exige. Analizar una
+    captura ajena funciona con cualquier openssl, y sin ninguno si la captura
+    no trae certificado.
+    """
     grupo = m[1] if (m := _GRUPO.search(salida)) else None
     protocolo = m[1] if (m := _PROTOCOLO.search(salida)) else None
     firma_par = m[1] if (m := _FIRMA_PAR.search(salida)) else None
-    alcanzable = bool(protocolo)
+    # Un saludo cortado trae la linea de protocolo igual. Ver `texto`: leerla
+    # como "alcanzable" hacia que el escaner informara el intercambio de una
+    # conversacion que no ocurrio.
+    alcanzable = bool(protocolo) and not cortado(salida)
 
     firma_cert = None
     if pem := _PEM.search(salida):
+        ruta_openssl = shutil.which(binario)
+        if not ruta_openssl:
+            raise HerramientaInsuficiente("no se encontró el binario de openssl")
         # El certificado ya está en la salida: esto no toca la red otra vez.
         texto = subprocess.run(
             [ruta_openssl, "x509", "-noout", "-text"],
@@ -178,20 +186,39 @@ def revisar(
             firma_cert = m[1]
 
     return ResultadoTLS(
-        objetivo=nombre,
+        objetivo=objetivo,
         alcanzable=alcanzable,
         protocolo=protocolo,
         grupo=grupo,
         firma_par=firma_par,
         firma_certificado=firma_cert,
         clase_pqc=_clasificar(grupo),
-        evidencia=ev.identificador,
+        evidencia=evidencia,
+        saludo_cortado=cortado(salida),
     )
 
 
 def hallazgos(r: ResultadoTLS) -> list[Hallazgo]:
     """Traduce el resultado a hallazgos, cada uno con su evidencia."""
     if not r.alcanzable:
+        if r.saludo_cortado:
+            # El host habló TLS y cortó. Decir que "no respondió" sería
+            # inexacto, y además apunta al diagnóstico equivocado.
+            detalle = (
+                "El host aceptó la conexión y la cerró antes de completar el "
+                "saludo, así que no hay nada que leer sobre su criptografía. "
+                "No se afirma nada de su configuración: un corte puede ser "
+                "intermitente."
+            )
+            recomendacion = "Repetir la revisión de este host antes de concluir."
+        else:
+            detalle = (
+                "El servicio no respondió al saludo TLS. Puede no ofrecer "
+                "HTTPS en este puerto o estar filtrado."
+            )
+            recomendacion = (
+                "Confirmar con el cliente si el dominio debería atender HTTPS."
+            )
         return [
             Hallazgo(
                 clave="tls_sin_respuesta",
@@ -199,11 +226,9 @@ def hallazgos(r: ResultadoTLS) -> list[Hallazgo]:
                 titulo="No se pudo establecer una conexión TLS",
                 severidad="informativo",
                 evidencia=r.evidencia,
-                detalle=(
-                    "El servicio no respondió al saludo TLS. Puede no ofrecer "
-                    "HTTPS en este puerto o estar filtrado."
-                ),
-                recomendacion="Confirmar con el cliente si el dominio debería atender HTTPS.",
+                detalle=detalle,
+                recomendacion=recomendacion,
+                datos={"saludo_cortado": r.saludo_cortado},
             )
         ]
 
