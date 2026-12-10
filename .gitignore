@@ -1,0 +1,15 @@
+# Datos de cliente: NUNCA entran al repositorio (ver issue #8).
+# El repositorio es público y un informe de debilidades es información sensible.
+/alcances/*.toml
+!/alcances/ejemplo.toml
+/evidencia/
+/informes/
+/auditoria/
+*.log
+
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.DS_Store

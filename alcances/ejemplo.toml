@@ -1,0 +1,24 @@
+# Archivo de alcance de ejemplo. Se deriva del contrato firmado, nunca al revés.
+#
+# Los archivos de alcance reales NO entran al repositorio: contienen datos de
+# cliente y este repositorio es público. Solo este ejemplo está versionado.
+
+cliente = "Empresa de Ejemplo S.A.S."
+
+# Referencia al documento de autorización firmado. Sin esto no se revisa nada.
+autorizacion = "CONTRATO-2026-000 firmado 2026-01-01"
+responsable = "nombre@ejemplo.com"
+
+# Ventana autorizada por el contrato. Fuera de ella toda revisión falla.
+valido_desde = 2026-01-01
+valido_hasta = 2026-12-31
+
+frecuencia = "mensual"
+
+# Dominios autorizados. Un comodín "*.dominio.com" cubre cualquier subdominio
+# pero NO el dominio raíz: si hay que revisarlo, se lista aparte.
+dominios = [
+  "ejemplo.com",
+  "*.ejemplo.com",
+  "correo.ejemplo.co",
+]
