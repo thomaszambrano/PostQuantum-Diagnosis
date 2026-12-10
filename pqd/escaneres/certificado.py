@@ -26,6 +26,12 @@ Cuatro cosas que este módulo se niega a afirmar:
    cierra con `Verify return code: 0 (ok)` incluso en un saludo que se cortó
    antes de entregar la hoja. Sin certificado no hay verificación que
    informar.
+
+Sobre la versión de openssl: `revisar()` captura con `saludo.capturar`, que
+exige 3.5 o superior como el escáner de TLS, para que las dos revisiones
+puedan compartir una sola captura. `analizar_saludo()` no lo exige: leer un
+certificado que ya se tiene funciona con cualquier openssl, y así una máquina
+con una versión vieja todavía puede analizar una captura ajena.
 """
 
 from __future__ import annotations
@@ -38,6 +44,7 @@ from datetime import date, datetime
 
 from ..alcance import ControlDeAlcance
 from ..evidencia import AlmacenDeEvidencia, Hallazgo
+from .texto import cortado
 
 ESPERA = 20
 
@@ -60,7 +67,6 @@ _LLAVE = re.compile(r"Public-Key:\s*\((\d+)\s*bit\)", re.I)
 _TIPO_LLAVE = re.compile(r"Public Key Algorithm:\s*(\S+)", re.I)
 _SAN = re.compile(r"X509v3 Subject Alternative Name:\s*\n\s*(.+)", re.I)
 _CN = re.compile(r"CN\s*=\s*([^,/]+)")
-_SIN_CERTIFICADO = re.compile(r"no peer certificate available", re.I)
 
 # Códigos de verificación de openssl que no son "la cadena está mal" sino
 # "esta máquina no pudo completarla": falta un intermedio o el ancla no está
@@ -242,7 +248,7 @@ def analizar_saludo(
         codigo_verificacion=int(m[1]) if m else None,
         texto_verificacion=m[2].strip() if m else None,
         evidencia=evidencia,
-        saludo_cortado=not pems and bool(_SIN_CERTIFICADO.search(salida)),
+        saludo_cortado=not pems and cortado(salida),
     )
 
 
@@ -254,41 +260,27 @@ def revisar(
     puerto: int = 443,
     binario: str = "openssl",
     hoy: date | None = None,
+    **opciones_de_captura,
 ) -> ResultadoCertificado:
-    """Revisa un objetivo autorizado. El alcance se valida antes de conectar."""
-    nombre = control.exigir(objetivo, hoy=hoy)
-    ruta = _exigir_openssl(binario)
+    """Revisa un objetivo autorizado. El alcance se valida antes de conectar.
 
-    argumentos = [
-        ruta,
-        "s_client",
-        "-connect",
-        f"{nombre}:{puerto}",
-        "-servername",
-        nombre,
-        "-showcerts",
-    ]
-    try:
-        proc = subprocess.run(
-            argumentos, input="", capture_output=True, text=True, timeout=ESPERA
-        )
-        salida, error, codigo = proc.stdout, proc.stderr, proc.returncode
-    except subprocess.TimeoutExpired:
-        salida, error, codigo = "", f"sin respuesta en {ESPERA}s", 124
+    La captura y los reintentos viven en `saludo.capturar`, así que esta
+    revisión y la de TLS siguen la misma política ante un host que corta el
+    saludo. Para leer las dos cosas de una sola conversación, usar
+    `pqd.revision.revisar_host`.
+    """
+    from .saludo import capturar
 
-    version = subprocess.run(
-        [ruta, "version"], capture_output=True, text=True, timeout=ESPERA
-    ).stdout.strip()
-    ev = almacen.guardar(
-        herramienta="openssl s_client",
-        version_herramienta=version,
-        argumentos=tuple(argumentos[1:]),
-        objetivo=nombre,
-        codigo_salida=codigo,
-        salida=salida,
-        error=error,
+    s = capturar(
+        objetivo,
+        control,
+        almacen,
+        puerto=puerto,
+        binario=binario,
+        hoy=hoy,
+        **opciones_de_captura,
     )
-    return analizar_saludo(salida, nombre, ev.identificador, binario=binario)
+    return analizar_saludo(s.salida, s.objetivo, s.evidencia, binario=binario)
 
 
 def _hallazgos_vigencia(r: ResultadoCertificado, hoy: date) -> list[Hallazgo]:

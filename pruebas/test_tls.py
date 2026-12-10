@@ -160,7 +160,7 @@ def test_se_niega_a_correr_con_openssl_por_debajo_del_minimo(monkeypatch, vieja)
         mod, "version_openssl", lambda b="openssl": (vieja, f"OpenSSL {vieja}")
     )
     with pytest.raises(HerramientaInsuficiente, match="se requiere 3.5.0"):
-        mod._exigir_herramienta("openssl")
+        mod.exigir_herramienta("openssl")
 
 
 @pytest.mark.parametrize("nueva", [(3, 5, 0), (3, 6, 5), (4, 0, 0)])
@@ -171,7 +171,7 @@ def test_acepta_openssl_desde_el_minimo(monkeypatch, nueva):
         mod, "version_openssl", lambda b="openssl": (nueva, f"OpenSSL {nueva}")
     )
     monkeypatch.setattr(mod.shutil, "which", lambda b: f"/usr/bin/{b}")
-    ruta, texto = mod._exigir_herramienta("openssl")
+    ruta, texto = mod.exigir_herramienta("openssl")
     assert ruta == "/usr/bin/openssl"
     assert "OpenSSL" in texto
 
@@ -209,6 +209,78 @@ def test_un_escaneo_no_puede_empezar_fuera_del_alcance(monkeypatch, tmp_path):
     def no_debe_llamarse(*a, **k):
         raise AssertionError("se comprobó la herramienta antes del alcance")
 
-    monkeypatch.setattr(mod, "_exigir_herramienta", no_debe_llamarse)
+    from pqd.escaneres import saludo as mod_saludo
+
+    monkeypatch.setattr(mod, "exigir_herramienta", no_debe_llamarse)
+    monkeypatch.setattr(mod_saludo, "exigir_herramienta", no_debe_llamarse)
+    monkeypatch.setattr(mod_saludo, "_una_captura", no_debe_llamarse)
     with pytest.raises(ViolacionDeAlcance):
         mod.revisar("ajeno.com", ctl, alm, hoy=date(2026, 6, 1))
+
+
+# --- un saludo cortado no es un host alcanzable ---------------------------
+
+
+def test_un_saludo_cortado_no_se_informa_como_alcanzable():
+    """Salida real de self-signed.badssl.com: openssl imprime
+    `Protocol: TLSv1.3` y `Negotiated TLS1.3 group: <NULL>` aunque el host
+    cerró sin entregar nada. El escáner informaba un host alcanzable con
+    intercambio indeterminado, que es una afirmación sobre una conversación
+    que no ocurrió."""
+    from pqd.escaneres import tls as mod
+
+    salida = """CONNECTED(00000005)
+---
+no peer certificate available
+---
+Negotiated TLS1.3 group: <NULL>
+---
+SSL handshake has read 0 bytes and written 1553 bytes
+---
+New, (NONE), Cipher is (NONE)
+Protocol: TLSv1.3
+Verify return code: 0 (ok)
+---
+"""
+    r = mod.analizar_saludo(salida, "cortado.ejemplo.com", "ev-1")
+
+    assert r.protocolo == "TLSv1.3"
+    assert not r.alcanzable
+    assert [h.clave for h in mod.hallazgos(r)] == ["tls_sin_respuesta"]
+
+
+def test_el_corte_y_el_silencio_no_se_informan_igual():
+    """Un host que acepta y cierra no es un host que no contesta: el primero
+    habla TLS y el segundo puede no ofrecer HTTPS en el puerto. Informarlos
+    con el mismo texto manda al cliente a revisar lo que no es."""
+    from pqd.escaneres import tls as mod
+
+    cortado = mod.hallazgos(
+        resultado(
+            alcanzable=False,
+            protocolo="TLSv1.3",
+            grupo=None,
+            firma_par=None,
+            firma_certificado=None,
+            clase_pqc="desconocido",
+            saludo_cortado=True,
+        )
+    )[0]
+    silencio = mod.hallazgos(
+        resultado(
+            alcanzable=False,
+            protocolo=None,
+            grupo=None,
+            firma_par=None,
+            firma_certificado=None,
+            clase_pqc="desconocido",
+        )
+    )[0]
+
+    assert cortado.clave == silencio.clave == "tls_sin_respuesta"
+    assert cortado.detalle != silencio.detalle
+    assert cortado.datos["saludo_cortado"] is True
+    assert silencio.datos["saludo_cortado"] is False
+    # Ninguno de los dos afirma nada de la criptografia del host.
+    assert "cerró" in cortado.detalle and "no se afirma nada" in cortado.detalle.lower()
+    assert "no respondió" in silencio.detalle

@@ -340,6 +340,7 @@ def test_un_escaneo_no_puede_empezar_fuera_del_alcance(monkeypatch, tmp_path):
     from pqd.alcance import Alcance, ControlDeAlcance, ViolacionDeAlcance
     from pqd.auditoria import Auditoria
     from pqd.escaneres import certificado as mod
+    from pqd.escaneres import saludo as mod_saludo
     from pqd.evidencia import AlmacenDeEvidencia
 
     alcance = Alcance(
@@ -357,7 +358,11 @@ def test_un_escaneo_no_puede_empezar_fuera_del_alcance(monkeypatch, tmp_path):
     def no_debe_llamarse(*a, **k):
         raise AssertionError("se buscó la herramienta antes de validar el alcance")
 
+    # La captura vive en `saludo`, así que es ahí donde hay que vigilar que
+    # no se busque la herramienta ni se conecte antes de validar el alcance.
     monkeypatch.setattr(mod, "_exigir_openssl", no_debe_llamarse)
+    monkeypatch.setattr(mod_saludo, "exigir_herramienta", no_debe_llamarse)
+    monkeypatch.setattr(mod_saludo, "_una_captura", no_debe_llamarse)
     with pytest.raises(ViolacionDeAlcance):
         mod.revisar("ajeno.com", ctl, alm, hoy=date(2026, 6, 1))
 
