@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "pqd"
 version = "0.1.0"
@@ -7,6 +11,11 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+
+# Explícito a propósito: con descubrimiento automático setuptools toma
+# `pruebas` y `alcances` por paquetes y se niega a construir.
+[tool.setuptools]
+packages = ["pqd", "pqd.escaneres"]
 
 [tool.pytest.ini_options]
 testpaths = ["pruebas"]
