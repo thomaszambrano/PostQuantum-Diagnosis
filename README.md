@@ -38,7 +38,7 @@ alcance concreto y un criterio de avance antes de pasar a la siguiente.
 | [docs/05-fase-3-ampliacion.md](docs/05-fase-3-ampliacion.md) | Cuestionario adaptativo, evaluación de proveedores, CBOM (mes 6+) |
 | [docs/06-seguridad-y-legal.md](docs/06-seguridad-y-legal.md) | Reglas de diseño seguro y requisitos legales |
 | [docs/07-roadmap-y-modelo.md](docs/07-roadmap-y-modelo.md) | Línea de tiempo, criterios de avance y modelo de ingresos |
-| [docs/08-el-codigo.md](docs/08-el-codigo.md) | El código que ya existe: mapa del paquete, cómo se revisa un host, cómo sale el informe, qué cambio merece aviso, quién puede mandar el mensaje mensual y lo que aprendió contra la red de verdad |
+| [docs/08-el-codigo.md](docs/08-el-codigo.md) | El código que ya existe: mapa del paquete, cómo se revisa un host, cómo sale el informe, qué cambio merece aviso, quién puede mandar el mensaje mensual, cuándo le toca revisión a cada cliente y lo que aprendió contra la red de verdad |
 
 ## Reglas no negociables
 

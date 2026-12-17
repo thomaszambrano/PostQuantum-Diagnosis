@@ -18,6 +18,7 @@ pqd/
 ├── informe.py             plantilla del informe en español, prioridades y aprobación
 ├── alerta.py               qué cambio merece aviso y qué se descarta, con su razón
 ├── mensual.py              el borrador mensual del agente y quién puede aprobarlo
+├── calendario.py           cuándo le toca revisión a cada cliente, según su contrato
 └── escaneres/
     ├── saludo.py          captura compartida del saludo TLS y política de reintentos
     ├── texto.py           lectura de la salida de `openssl s_client`
@@ -34,6 +35,7 @@ Sin dependencias de ejecución. El producto envuelve `openssl` y `dig` con
 | Regla | Dónde se aplica |
 | --- | --- |
 | Nada se escanea fuera de los dominios autorizados | `alcance.ControlDeAlcance.exigir()`, llamado **antes** de buscar la herramienta y antes de abrir cualquier conexión |
+| Nada se programa fuera de la ventana del contrato | `calendario.Calendario.desde_alcance()` no emite una fecha fuera de la ventana, y una autorización vencida no produce una revisión tardía sino ninguna |
 | Solo herramientas de lectura | No hay código de explotación; los escáneres solo leen salida de `openssl` y `dig` |
 | Cada hallazgo lleva su evidencia | `evidencia.Hallazgo.__post_init__` levanta `ValueError` si falta: es un error en construcción, no una advertencia |
 | Cada alerta conserva su evidencia | `alerta.Alerta.__post_init__` levanta `ValueError` si falta; un cambio que no produce alerta produce un `Descarte` con su razón |
@@ -237,6 +239,60 @@ nada" es el mensaje más seguro que existe) y la primera revisión
 ninguna clase que relajar y quedaría atascado o pasaría de largo, según cómo se
 escribiera la condición.
 
+## El calendario de un cliente
+
+`calendario.py` arma, desde el archivo de alcance, las fechas en que le toca
+revisión a un cliente. No escanea: dice qué toca y cuándo.
+
+```python
+from pqd.calendario import Calendario
+
+c = Calendario.desde_alcance(Alcance.desde_archivo("alcances/cliente.toml"))
+
+c.toca_hoy()                 # ¿hay revisión hoy?
+c.proxima()                  # la siguiente, o None si la ventana se cerró
+c.atrasadas(hechas=fechas)   # las que pasaron y nadie corrió
+c.renovacion_pendiente()     # la autorización se acaba dentro de un periodo
+c.markdown()                 # el calendario legible, con lo que no cubre
+```
+
+**El calendario sale del contrato, no al revés.** Las fechas se calculan desde
+`valido_desde` y la cadencia sale de `frecuencia`, los dos del archivo de
+alcance, que a su vez se deriva del contrato firmado. No hay fechas guardadas
+aparte que puedan desalinearse: si el contrato cambia, el calendario cambia
+solo.
+
+**Nada se programa fuera de la ventana.** Ni un día antes de `valido_desde` ni
+uno después de `valido_hasta`. Una prueba recorre las cinco frecuencias y exige
+que toda fecha programada caiga dentro de la ventana, y que `alcance.vigente()`
+sea cierto ese día.
+
+**Una autorización vencida no produce una revisión tardía.** Produce ninguna, y
+el documento lo dice con todas las letras: lo que corresponde ahí es renovar el
+contrato. Revisar los sistemas de alguien con una autorización que expiró es
+exactamente lo que el doc 06 vincula a la Ley 1273 de 2009.
+
+**Una frecuencia que el producto no sabe calcular falla al armar el
+calendario**, antes de cualquier conexión, con `ErrorDeAlcance`. No se convierte
+en "mensual" por defecto: un contrato trimestral que se revisa todos los meses
+está fuera de lo acordado, y el valor por defecto lo escondería.
+
+**Un comodín no es un objetivo.** `*.ejemplo.com` autoriza subdominios que nadie
+enumeró, y desde internet no se pueden adivinar. El calendario los declara como
+lo que son —una cobertura, no una lista— en `comodines_sin_enumerar` y en sus
+advertencias, para que nadie confunda "está autorizado" con "se está
+revisando".
+
+**El calendario avisa con un periodo de antelación** de que la autorización se
+acaba. El silencio ahí es un servicio que se detiene sin que nadie se entere, y
+el cliente descubriéndolo el mes que no llegó el informe.
+
+Qué se corrió no lo sabe este módulo: `atrasadas()` recibe las fechas hechas
+desde afuera —de los estados guardados o de la bitácora— en vez de suponer un
+historial. Y el día de la revisión cada objetivo vuelve a pasar por
+`ControlDeAlcance.exigir()`: un calendario armado en enero no autoriza nada en
+diciembre.
+
 ## Requisito de OpenSSL
 
 Las revisiones reales necesitan **OpenSSL 3.5 o superior**. Por debajo, un
@@ -369,6 +425,19 @@ host queda pegada a su host y a su evidencia. Por la misma razón un grupo de
 varios hosts no imprime un "qué pasa" común, y dos recomendaciones distintas
 para la misma clase se imprimen por separado en vez de elegir una.
 
+### Un 31 de enero no tiene 31 de febrero
+
+Sumar un mes a una fecha no es una operación cerrada. El 31 de enero más un mes
+no existe, y las dos salidas fáciles están mal: adelantar al 1 de marzo mueve la
+revisión a un mes que no le toca, y encadenar los recortes (enero 31 → febrero
+28 → marzo 28) corre todas las fechas siguientes para siempre por culpa de un
+mes corto.
+
+`sumar_meses` recorta al último día del mes, y el calendario calcula cada fecha
+desde el origen y no sobre la anterior. Un contrato que empieza el 31 queda
+revisado el 31 de cada mes que lo tiene y el último día de los que no, sin
+arrastre.
+
 ### No todo lo que no se avisó es ruido
 
 La primera versión del cierre decía "se descartaron 8 cambios por ser ruido o
@@ -406,10 +475,10 @@ intento.
 
 ## Estado de las pruebas
 
-454 pruebas, ninguna toca la red. Cobertura total 99%, con `alcance.py`,
+485 pruebas, ninguna toca la red. Cobertura total 99%, con `alcance.py`,
 `evidencia.py`, `certificado.py`, `correo.py`, `saludo.py`, `texto.py`,
-`revision.py`, `indicador.py`, `estado.py`, `informe.py`, `alerta.py` y
-`mensual.py` al 100%.
+`revision.py`, `indicador.py`, `estado.py`, `informe.py`, `alerta.py`,
+`mensual.py` y `calendario.py` al 100%.
 
 Varias de las guardas están comprobadas por alteración: al quitarlas, un
 número conocido de pruebas falla. Es la diferencia entre una prueba que
