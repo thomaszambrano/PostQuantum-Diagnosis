@@ -17,6 +17,7 @@ pqd/
 ├── estado.py              foto de una revisión y comparación de hallazgos mes a mes
 ├── informe.py             plantilla del informe en español, prioridades y aprobación
 ├── alerta.py               qué cambio merece aviso y qué se descarta, con su razón
+├── mensual.py              el borrador mensual del agente y quién puede aprobarlo
 └── escaneres/
     ├── saludo.py          captura compartida del saludo TLS y política de reintentos
     ├── texto.py           lectura de la salida de `openssl s_client`
@@ -40,6 +41,7 @@ Sin dependencias de ejecución. El producto envuelve `openssl` y `dig` con
 | Registro completo de lo que hace el agente | `auditoria.Auditoria`, un JSONL al que solo se agrega |
 | Nunca decir que una empresa "está segura" | `indicador.AFIRMACION` y pruebas que recorren todos los hallazgos buscando esa afirmación |
 | Una persona aprueba antes de enviar | `informe.Informe.para_enviar()` levanta `SinAprobacion` mientras nadie haya aprobado; `guardar()` no escribe nada |
+| La aprobación se relaja por clase y nunca en bloque | `mensual.Politica` solo sabe relajar una clase a la vez, con nombre y razón; `mensual.NO_SE_RELAJAN` tiene tres clases que no se relajan jamás |
 
 Las pruebas no tocan la red ni lanzan procesos: `pruebas/conftest.py` lo
 impide por construcción. Una prueba que de verdad necesite el entorno se marca
@@ -180,6 +182,61 @@ versiones se compararon antes de que alguien lea una sola diferencia.
 Lo que este módulo no hace es enviar. La decisión queda en una estructura que
 la capa de envío lee; el borrador mensual y su aprobación son otro paso.
 
+## El borrador mensual y quién lo aprueba
+
+`mensual.py` es la pieza que el doc 01 señala como el mejor candidato agéntico:
+corre sola cada mes, compara con el mes anterior y deja redactado el mensaje.
+Lo que agrega sobre `alerta.py` es **quién puede mandarlo**.
+
+```python
+from pqd.mensual import BorradorMensual, Politica
+
+borrador = BorradorMensual.desde_decision(decision, informe=informe_del_mes)
+
+borrador.asunto()                      # el asunto del correo
+borrador.markdown()                    # el borrador, marcado como borrador
+borrador.clases_que_requieren_persona  # qué espera a alguien
+borrador.para_enviar()                 # SinAprobacion mientras falte algo
+
+borrador.registrar_en(bitacora)        # queda en la auditoría, lo manden o no
+borrador.aprobar("Nombre").guardar("entregables/mayo.md")
+```
+
+La regla del doc 04 es que la aprobación humana se mantiene al menos con los
+primeros clientes y después se relaja **por tipo de alerta, no en bloque**. Eso
+es lo que modela `Politica`, y hay cuatro decisiones detrás.
+
+**La política no tiene un interruptor general.** Se relaja una clase a la vez
+con `politica.relajar("host_nuevo", autorizada_por=..., razon=...)`. No existe
+`relajar_todo`, y una prueba recorre el módulo para que no aparezca. Relajar en
+bloque es exactamente lo que el doc 04 prohíbe, así que no hay forma de
+escribirlo sin tocar el código y romper una prueba.
+
+**Toda relajación lleva nombre, fecha y razón.** `Relajacion` falla al
+construirse si falta cualquiera de las tres. Una excepción anónima no es una
+política, es un agujero: dentro de seis meses nadie sabría quién la autorizó
+ni por qué, y el mensaje que sale sin revisión humana lo dice con el nombre de
+quien lo autorizó.
+
+**Tres casos no se relajan nunca.** Una comparación que no es limpia, porque es
+justamente el caso en que el producto no sabe si el cambio es real; un
+retroceso poscuántico, porque es la única alerta que afirma que al cliente le
+fue peor; y la primera revisión, porque no hay mes anterior con qué comparar y
+no hay nada que automatizar todavía. Están en `NO_SE_RELAJAN` y `Relajacion` se
+niega a construirse con cualquiera de las tres.
+
+**Un mensaje aprobado no arrastra un informe sin aprobar.** Si el borrador
+lleva un informe, `para_enviar()` exige que el informe también esté aprobado.
+Sin eso, aprobar el mensaje mandaría de contrabando un documento que nadie
+revisó.
+
+Dos situaciones que no son alertas también deciden si hace falta una persona:
+un mes sin cambios (`sin_cambios`, que se puede relajar: "miramos y no cambió
+nada" es el mensaje más seguro que existe) y la primera revisión
+(`primera_revision`, que no se relaja). Sin eso, un mes tranquilo no tendría
+ninguna clase que relajar y quedaría atascado o pasaría de largo, según cómo se
+escribiera la condición.
+
 ## Requisito de OpenSSL
 
 Las revisiones reales necesitan **OpenSSL 3.5 o superior**. Por debajo, un
@@ -312,6 +369,25 @@ host queda pegada a su host y a su evidencia. Por la misma razón un grupo de
 varios hosts no imprime un "qué pasa" común, y dos recomendaciones distintas
 para la misma clase se imprimen por separado en vez de elegir una.
 
+### No todo lo que no se avisó es ruido
+
+La primera versión del cierre decía "se descartaron 8 cambios por ser ruido o
+buenas noticias". El humo contra la red real mostró que de esos ocho, tres eran
+hallazgos de un host que esa revisión veía por primera vez: ni ruido ni buena
+noticia, sino puntos que van al informe y no a una alerta. El conteo era
+correcto y la explicación no, que es la forma más fácil de mentir con un número
+cierto. Hoy las dos frases —la de `alerta.py` y la del cierre del mensaje—
+nombran los tres motivos.
+
+El mismo humo destapó otra cosa: un borrador sin aprobar y con informe sin
+aprobar se quejaba de una sola de las dos faltas, así que quien la arreglaba
+volvía a chocar con la otra. `para_enviar()` ahora nombra todo lo que falta de
+una vez.
+
+Y una tercera, más chica: el mensaje aprobado seguía diciendo "esperan revisión
+de una persona" en el cierre. La revisión ya había ocurrido; la frase era falsa
+desde el momento en que alguien firmó.
+
 ### El producto también cambia entre dos meses
 
 La foto de una revisión guarda la versión de `pqd`. Si las dos revisiones
@@ -330,10 +406,10 @@ intento.
 
 ## Estado de las pruebas
 
-406 pruebas, ninguna toca la red. Cobertura total 99%, con `alcance.py`,
+454 pruebas, ninguna toca la red. Cobertura total 99%, con `alcance.py`,
 `evidencia.py`, `certificado.py`, `correo.py`, `saludo.py`, `texto.py`,
-`revision.py`, `indicador.py`, `estado.py`, `informe.py` y `alerta.py`
-al 100%.
+`revision.py`, `indicador.py`, `estado.py`, `informe.py`, `alerta.py` y
+`mensual.py` al 100%.
 
 Varias de las guardas están comprobadas por alteración: al quitarlas, un
 número conocido de pruebas falla. Es la diferencia entre una prueba que

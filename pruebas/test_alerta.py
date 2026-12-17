@@ -412,7 +412,7 @@ def test_el_mensaje_dice_cuantos_cambios_no_se_avisaron():
         )
     )
     texto = decidir_entre(antes, ahora).markdown()
-    assert "no se avisaron por ser ruido o buenas noticias" in texto
+    assert "no se avisaron por ser ruido, buenas noticias o puntos" in texto
 
 
 # --- Coherencia de las tablas --------------------------------------------------

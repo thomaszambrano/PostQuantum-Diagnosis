@@ -184,8 +184,9 @@ class Decision:
 
         p.append(
             f"Se vieron {len(self.sobre_hosts) + len(self.descartes)} cambios "
-            f"en total; {len(self.descartes)} no se avisaron por ser ruido o "
-            "buenas noticias, y quedan en el registro con su motivo."
+            f"en total; {len(self.descartes)} no se avisaron por ser ruido, "
+            "buenas noticias o puntos que van al informe y no a una alerta; "
+            "cada uno queda en el registro con su motivo."
         )
         p.append("")
         return "\n".join(p)
