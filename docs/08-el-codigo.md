@@ -15,6 +15,7 @@ pqd/
 ├── revision.py            orquestación: un saludo TLS, dos lecturas
 ├── indicador.py           indicador de avance poscuántico y su comparación mes a mes
 ├── estado.py              foto de una revisión y comparación de hallazgos mes a mes
+├── informe.py             plantilla del informe en español, prioridades y aprobación
 └── escaneres/
     ├── saludo.py          captura compartida del saludo TLS y política de reintentos
     ├── texto.py           lectura de la salida de `openssl s_client`
@@ -36,6 +37,7 @@ Sin dependencias de ejecución. El producto envuelve `openssl` y `dig` con
 | La evidencia no se altera | `AlmacenDeEvidencia.verificar()` recalcula la huella SHA-256 |
 | Registro completo de lo que hace el agente | `auditoria.Auditoria`, un JSONL al que solo se agrega |
 | Nunca decir que una empresa "está segura" | `indicador.AFIRMACION` y pruebas que recorren todos los hallazgos buscando esa afirmación |
+| Una persona aprueba antes de enviar | `informe.Informe.para_enviar()` levanta `SinAprobacion` mientras nadie haya aprobado; `guardar()` no escribe nada |
 
 Las pruebas no tocan la red ni lanzan procesos: `pruebas/conftest.py` lo
 impide por construcción. Una prueba que de verdad necesite el entorno se marca
@@ -68,6 +70,62 @@ un nodo y el certificado de otro.
 
 La salida nunca va al repositorio. Es información sensible y este repositorio
 es público; el `.gitignore` y una verificación del CI lo impiden.
+
+## El informe
+
+`informe.py` convierte una lista de hallazgos en el documento que lee el
+cliente. Cada hallazgo se presenta con cinco cosas: qué pasa, por qué importa,
+cómo arreglarlo, cuánto esfuerzo cuesta y qué prioridad tiene. Las tres
+primeras ya vienen en el `Hallazgo`; las dos últimas las decide este módulo.
+
+```python
+from pqd.informe import Informe
+
+inf = Informe.desde_hallazgos(
+    "Empresa de Ejemplo S.A.S.",
+    hallazgos,                       # los de revision.hallazgos(...)
+    esfuerzos={"tls_sin_1_3": "bajo"},   # declarado por el cliente
+    indicador={"avance": 25.0, "hosts_totales": 4, "hosts_no_evaluables": 0},
+)
+
+inf.markdown()      # el borrador, siempre legible, marcado como borrador
+inf.para_enviar()   # SinAprobacion mientras nadie lo haya aprobado
+
+inf.aprobar("Nombre de quien revisó").guardar("entregables/ejemplo.md")
+```
+
+Cuatro decisiones del módulo, todas por la misma razón: que el documento no
+afirme lo que no se midió.
+
+**El esfuerzo se declara, no se infiere.** Cuánto cuesta habilitar un grupo
+híbrido depende de si el dominio está detrás de un CDN, de quién administra el
+servidor y de qué contrato tienen con su proveedor: nada de eso se ve desde
+internet. Lo que el cliente no declaró sale como `sin declarar`, y el informe
+dice cuántas acciones están en ese estado.
+
+**Un esfuerzo bajo sube la prioridad un escalón; uno alto no la baja.** Un
+hallazgo crítico sigue siendo crítico aunque arreglarlo sea caro. Y
+`sin_declarar` no promueve nada, porque promover por un esfuerzo que nadie
+declaró es promover por una suposición.
+
+**Lo informativo no es una acción.** Se parte en tres: lo que no se pudo
+revisar (`CLAVES_DE_COBERTURA`), lo que se observó funcionando el día de la
+revisión (`CLAVES_DE_CONFIRMACION`) y el resto. Una clave de cobertura no
+entra a la lista de tareas aunque su severidad lo permitiera: `pqc_indeterminado`
+es "bajo", pero pedirle al cliente que lo arregle sería pedirle que arregle
+nuestra falta de datos.
+
+**Una persona aprueba.** `markdown()` siempre se puede generar y sale con un
+aviso de borrador; `para_enviar()` y `guardar()` fallan con `SinAprobacion`
+mientras nadie haya aprobado. La regla del doc 00 vive en una excepción, no en
+un párrafo.
+
+Dos tablas sostienen la plantilla, con una entrada por cada clase de hallazgo
+que el producto puede producir: `POR_QUE_IMPORTA` (por qué le importa al
+negocio) y `TITULOS` (el título neutro de la clase). Una prueba recorre el
+paquete buscando las claves en el código y exige que ninguna quede sin ambas
+entradas, así que un escaner nuevo no puede llegar al informe sin que alguien
+escriba qué significa para el cliente.
 
 ## Requisito de OpenSSL
 
@@ -177,6 +235,30 @@ está **resuelto** si el host respondió y aun así no apareció; si no respondi
 es `sin_dato`. "Resuelto" es una afirmación sobre el trabajo del cliente, no
 sobre una medición.
 
+### Repetir el mismo párrafo veinte veces es esconderlo
+
+La primera versión del informe imprimía un bloque por hallazgo. Con cuatro
+hosts de prueba ya salían tres bloques idénticos de `tls_sin_1_3` y cuatro de
+`pqc_firma_clasica`, cada uno repitiendo entero el párrafo de "por qué
+importa": justo la parte que el cliente tiene que leer, vuelta ruido. Ahora se
+agrupa por clase y severidad, y cada grupo lista sus hosts con su evidencia.
+
+El mismo cambio destapó algo peor. El encabezado del grupo era el título del
+primer hallazgo, y ese título es del host:
+
+```
+#### El certificado venció hace 4267 días
+- Hosts afectados: 2
+  - expired.badssl.com — venció hace 4267 días
+  - sha1-intermediate.badssl.com — venció hace 2392 días
+```
+
+El encabezado afirmaba de los dos lo que era cierto de uno. De ahí sale la
+tabla `TITULOS`: el título de la clase encabeza el grupo, y la fecha de cada
+host queda pegada a su host y a su evidencia. Por la misma razón un grupo de
+varios hosts no imprime un "qué pasa" común, y dos recomendaciones distintas
+para la misma clase se imprimen por separado en vez de elegir una.
+
 ### El producto también cambia entre dos meses
 
 La foto de una revisión guarda la versión de `pqd`. Si las dos revisiones
@@ -195,9 +277,9 @@ intento.
 
 ## Estado de las pruebas
 
-323 pruebas, ninguna toca la red. Cobertura total 99%, con `alcance.py`,
+377 pruebas, ninguna toca la red. Cobertura total 99%, con `alcance.py`,
 `evidencia.py`, `certificado.py`, `correo.py`, `saludo.py`, `texto.py`,
-`revision.py`, `indicador.py` y `estado.py` al 100%.
+`revision.py`, `indicador.py`, `estado.py` e `informe.py` al 100%.
 
 Varias de las guardas están comprobadas por alteración: al quitarlas, un
 número conocido de pruebas falla. Es la diferencia entre una prueba que

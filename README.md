@@ -38,7 +38,7 @@ alcance concreto y un criterio de avance antes de pasar a la siguiente.
 | [docs/05-fase-3-ampliacion.md](docs/05-fase-3-ampliacion.md) | Cuestionario adaptativo, evaluación de proveedores, CBOM (mes 6+) |
 | [docs/06-seguridad-y-legal.md](docs/06-seguridad-y-legal.md) | Reglas de diseño seguro y requisitos legales |
 | [docs/07-roadmap-y-modelo.md](docs/07-roadmap-y-modelo.md) | Línea de tiempo, criterios de avance y modelo de ingresos |
-| [docs/08-el-codigo.md](docs/08-el-codigo.md) | El código que ya existe: mapa del paquete, cómo se revisa un host y lo que aprendió contra la red de verdad |
+| [docs/08-el-codigo.md](docs/08-el-codigo.md) | El código que ya existe: mapa del paquete, cómo se revisa un host, cómo sale el informe y lo que aprendió contra la red de verdad |
 
 ## Reglas no negociables
 
@@ -54,7 +54,8 @@ documentación:
 - **Cada hallazgo lleva su evidencia.** Un hallazgo sin la salida de la herramienta
   que lo respalda no entra al informe.
 - **Una persona aprueba todo lo que sale al cliente**, al menos con los primeros
-  clientes.
+  clientes. `informe.Informe.para_enviar()` falla mientras nadie haya aprobado:
+  la regla vive en una excepción, no en un párrafo.
 - **Registro completo de lo que hace el agente**, para auditoría.
 
 > Los plazos, umbrales y precios de este plan son propuestas de trabajo, no datos
