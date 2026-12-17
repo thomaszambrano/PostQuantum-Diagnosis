@@ -16,6 +16,7 @@ pqd/
 ├── indicador.py           indicador de avance poscuántico y su comparación mes a mes
 ├── estado.py              foto de una revisión y comparación de hallazgos mes a mes
 ├── informe.py             plantilla del informe en español, prioridades y aprobación
+├── alerta.py               qué cambio merece aviso y qué se descarta, con su razón
 └── escaneres/
     ├── saludo.py          captura compartida del saludo TLS y política de reintentos
     ├── texto.py           lectura de la salida de `openssl s_client`
@@ -34,6 +35,7 @@ Sin dependencias de ejecución. El producto envuelve `openssl` y `dig` con
 | Nada se escanea fuera de los dominios autorizados | `alcance.ControlDeAlcance.exigir()`, llamado **antes** de buscar la herramienta y antes de abrir cualquier conexión |
 | Solo herramientas de lectura | No hay código de explotación; los escáneres solo leen salida de `openssl` y `dig` |
 | Cada hallazgo lleva su evidencia | `evidencia.Hallazgo.__post_init__` levanta `ValueError` si falta: es un error en construcción, no una advertencia |
+| Cada alerta conserva su evidencia | `alerta.Alerta.__post_init__` levanta `ValueError` si falta; un cambio que no produce alerta produce un `Descarte` con su razón |
 | La evidencia no se altera | `AlmacenDeEvidencia.verificar()` recalcula la huella SHA-256 |
 | Registro completo de lo que hace el agente | `auditoria.Auditoria`, un JSONL al que solo se agrega |
 | Nunca decir que una empresa "está segura" | `indicador.AFIRMACION` y pruebas que recorren todos los hallazgos buscando esa afirmación |
@@ -126,6 +128,57 @@ negocio) y `TITULOS` (el título neutro de la clase). Una prueba recorre el
 paquete buscando las claves en el código y exige que ninguna quede sin ambas
 entradas, así que un escaner nuevo no puede llegar al informe sin que alguien
 escriba qué significa para el cliente.
+
+## La decisión de alerta
+
+Entre la comparación de dos meses y el mensaje que recibe el cliente hay una
+decisión: qué de todo lo que cambió merece un aviso. `alerta.py` la toma y la
+deja escrita.
+
+```python
+from pqd.alerta import decidir
+from pqd.estado import comparar
+
+decision = decidir(comparar(estado_de_octubre, estado_de_noviembre),
+                   comparacion_del_indicador)   # opcional
+
+decision.merece_aviso_inmediato   # algo que no espera al informe mensual
+decision.resumen()                # conteos, incluido cuántos cambios se descartaron
+decision.markdown()               # el mensaje, con la evidencia de cada alerta
+```
+
+Dos urgencias, no cinco: `inmediata` (algo que no espera al informe del mes) y
+`mensual` (va en el informe). Una escala más fina obligaría a defender por qué
+un aviso es de nivel tres y no de nivel cuatro, y esa discusión no le sirve a
+nadie.
+
+**Nada se descarta en silencio.** Un cambio que no produce alerta produce un
+`Descarte` con su razón, y `resumen()` dice cuántos hubo. "Se vieron catorce
+cambios y se avisaron dos" es la diferencia entre un filtro que se puede
+revisar y uno que hay que creer.
+
+**Toda alerta lleva evidencia.** `Alerta.__post_init__` levanta `ValueError` si
+falta, igual que `Hallazgo`. Para un host retirado la evidencia es la del mes
+anterior, que es la única que existe.
+
+**No poder comprobar no es ni mejora ni retroceso.** Un hallazgo que el mes
+pasado estaba y este mes no se pudo leer sale como `sin_comprobar`, nunca como
+resuelto. Un retroceso del indicador —de híbrido a clásico, por ejemplo— es la
+única clase que entra como inmediata sin depender de una severidad.
+
+**Un host nuevo no estrena hallazgos.** Cuando aparece un host que antes no se
+revisaba, sus hallazgos no son novedades del cliente: son la primera lectura de
+algo que ya estaba. Se avisa el host (`host_nuevo`) y, aparte, solo sus
+hallazgos altos o críticos (`hallazgo_en_host_nuevo`), que son los que hay que
+mirar aunque no sean noticia.
+
+**Si el producto cambió, la comparación no es limpia.** La advertencia de
+versión de `estado.py` se convierte en una alerta `comparacion_no_limpia` que
+encabeza el mensaje como aviso, fuera de las secciones de urgencia: dice qué
+versiones se compararon antes de que alguien lea una sola diferencia.
+
+Lo que este módulo no hace es enviar. La decisión queda en una estructura que
+la capa de envío lee; el borrador mensual y su aprobación son otro paso.
 
 ## Requisito de OpenSSL
 
@@ -277,9 +330,10 @@ intento.
 
 ## Estado de las pruebas
 
-377 pruebas, ninguna toca la red. Cobertura total 99%, con `alcance.py`,
+406 pruebas, ninguna toca la red. Cobertura total 99%, con `alcance.py`,
 `evidencia.py`, `certificado.py`, `correo.py`, `saludo.py`, `texto.py`,
-`revision.py`, `indicador.py`, `estado.py` e `informe.py` al 100%.
+`revision.py`, `indicador.py`, `estado.py`, `informe.py` y `alerta.py`
+al 100%.
 
 Varias de las guardas están comprobadas por alteración: al quitarlas, un
 número conocido de pruebas falla. Es la diferencia entre una prueba que
