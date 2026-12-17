@@ -38,6 +38,7 @@ alcance concreto y un criterio de avance antes de pasar a la siguiente.
 | [docs/05-fase-3-ampliacion.md](docs/05-fase-3-ampliacion.md) | Cuestionario adaptativo, evaluación de proveedores, CBOM (mes 6+) |
 | [docs/06-seguridad-y-legal.md](docs/06-seguridad-y-legal.md) | Reglas de diseño seguro y requisitos legales |
 | [docs/07-roadmap-y-modelo.md](docs/07-roadmap-y-modelo.md) | Línea de tiempo, criterios de avance y modelo de ingresos |
+| [docs/08-el-codigo.md](docs/08-el-codigo.md) | El código que ya existe: mapa del paquete, cómo se revisa un host y lo que aprendió contra la red de verdad |
 
 ## Reglas no negociables
 
@@ -89,3 +90,11 @@ con `@pytest.mark.entorno` y el CI la excluye.
 | El paquete se instala y se importa desde fuera del repositorio | Sin esto, un error de empaquetado solo aparece al desplegar |
 | Ninguna dependencia de ejecución | Una dependencia nueva debe ser una decisión, no el accidente de un commit |
 | Ningún dato de cliente versionado y reglas del `.gitignore` intactas | El repositorio es público y un informe de debilidades es información sensible |
+
+## Licencia
+
+[MIT](LICENSE). Copyright (c) 2026 Thomas Osorio Zambrano.
+
+La licencia cubre el código de este repositorio. No cubre, ni autoriza, revisar
+sistemas ajenos: eso necesita autorización escrita del dueño de los sistemas
+(ver [docs/06-seguridad-y-legal.md](docs/06-seguridad-y-legal.md)).

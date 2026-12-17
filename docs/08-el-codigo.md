@@ -1,0 +1,204 @@
+# 08 · El código que existe
+
+Los documentos 00 a 07 son el plan. Este describe lo que ya está escrito y
+corriendo, para que nadie tenga que deducirlo leyendo el paquete entero.
+
+Se actualiza cuando cambia el código, no cuando cambia la intención.
+
+## Mapa del paquete
+
+```
+pqd/
+├── alcance.py             la lista de dominios autorizados y su validación
+├── auditoria.py           bitácora append-only de lo que hace el sistema
+├── evidencia.py           almacén de salidas crudas con huella SHA-256 y el tipo Hallazgo
+├── revision.py            orquestación: un saludo TLS, dos lecturas
+├── indicador.py           indicador de avance poscuántico y su comparación mes a mes
+├── estado.py              foto de una revisión y comparación de hallazgos mes a mes
+└── escaneres/
+    ├── saludo.py          captura compartida del saludo TLS y política de reintentos
+    ├── texto.py           lectura de la salida de `openssl s_client`
+    ├── tls.py             protocolo, grupo negociado y clase poscuántica
+    ├── certificado.py     vigencia, cadena, algoritmos y nombres cubiertos
+    └── correo.py          SPF, DKIM y DMARC por DNS
+```
+
+Sin dependencias de ejecución. El producto envuelve `openssl` y `dig` con
+`subprocess` y lee su salida; todo lo demás es biblioteca estándar.
+
+## Las reglas no negociables, y dónde vive cada una
+
+| Regla | Dónde se aplica |
+| --- | --- |
+| Nada se escanea fuera de los dominios autorizados | `alcance.ControlDeAlcance.exigir()`, llamado **antes** de buscar la herramienta y antes de abrir cualquier conexión |
+| Solo herramientas de lectura | No hay código de explotación; los escáneres solo leen salida de `openssl` y `dig` |
+| Cada hallazgo lleva su evidencia | `evidencia.Hallazgo.__post_init__` levanta `ValueError` si falta: es un error en construcción, no una advertencia |
+| La evidencia no se altera | `AlmacenDeEvidencia.verificar()` recalcula la huella SHA-256 |
+| Registro completo de lo que hace el agente | `auditoria.Auditoria`, un JSONL al que solo se agrega |
+| Nunca decir que una empresa "está segura" | `indicador.AFIRMACION` y pruebas que recorren todos los hallazgos buscando esa afirmación |
+
+Las pruebas no tocan la red ni lanzan procesos: `pruebas/conftest.py` lo
+impide por construcción. Una prueba que de verdad necesite el entorno se marca
+con `@pytest.mark.entorno` y el CI la excluye.
+
+## Cómo se revisa un host
+
+```python
+from pathlib import Path
+from pqd.alcance import Alcance, ControlDeAlcance
+from pqd.auditoria import Auditoria
+from pqd.evidencia import AlmacenDeEvidencia
+from pqd.revision import revisar_host, hallazgos
+
+alcance = Alcance.desde_toml("alcances/ejemplo.toml")
+auditoria = Auditoria(Path("salida/auditoria.jsonl"))
+control = ControlDeAlcance(alcance, auditoria)
+almacen = AlmacenDeEvidencia(Path("salida/evidencia"), auditoria)
+
+r = revisar_host("ejemplo.com", control, almacen)
+for h in hallazgos(r):
+    print(h.severidad, h.clave, "->", h.evidencia)
+```
+
+`revisar_host` abre **un solo** saludo TLS y lo lee dos veces: con el escáner
+de TLS y con el de certificados. Dos llamadas separadas abrirían dos
+conexiones, y un balanceador puede atenderlas en nodos distintos: el informe
+terminaría describiendo un host que nunca existió, con el grupo negociado de
+un nodo y el certificado de otro.
+
+La salida nunca va al repositorio. Es información sensible y este repositorio
+es público; el `.gitignore` y una verificación del CI lo impiden.
+
+## Requisito de OpenSSL
+
+Las revisiones reales necesitan **OpenSSL 3.5 o superior**. Por debajo, un
+servidor que ya soporta intercambio híbrido se informa como clásico, y el
+código se niega a capturar para no producir ese falso negativo. El análisis de
+una captura ya guardada no exige la versión: lo que importa es con qué se
+capturó.
+
+## Lo que el código aprendió contra la red de verdad
+
+Estas no son decisiones de estilo. Cada una salió de una prueba de humo contra
+hosts reales, corrigió una afirmación falsa y quedó con su prueba de
+regresión.
+
+### `openssl` imprime `Protocol: TLSv1.3` aunque el saludo se haya cortado
+
+Captura real de `self-signed.badssl.com`:
+
+```
+no peer certificate available
+Negotiated TLS1.3 group: <NULL>
+SSL handshake has read 0 bytes and written 1553 bytes
+New, (NONE), Cipher is (NONE)
+Protocol: TLSv1.3
+Verify return code: 0 (ok)
+```
+
+Tres afirmaciones falsas en una sola salida: hay línea de protocolo, la
+verificación dice "ok" y el grupo aparece como `<NULL>`. Leer la primera como
+"host alcanzable" hacía que el escáner informara el intercambio de una
+conversación que no ocurrió, y la segunda que el de certificados declarara
+verificada una cadena que nadie envió.
+
+`escaneres/texto.py` reconoce los tres marcadores del corte y los dos
+escáneres lo consultan antes de afirmar nada. El informe distingue además un
+host que **acepta la conexión y la cierra** de uno que **no contesta**:
+apuntan a diagnósticos distintos.
+
+Por qué no se vio antes, que importa más que el fallo: la fixtura de saludo
+cortado estaba escrita a mano y **no traía** la línea de protocolo, porque
+nadie esperaba que estuviera. La prueba pasaba con el fallo intacto. Las
+fixturas de corte ahora son capturas reales.
+
+### Un certificado no es la cadena
+
+`sha1-intermediate.badssl.com` entrega una hoja firmada con `sha256` y un
+intermedio firmado con `sha1WithRSAEncryption`. Revisar solo la hoja dejaba
+invisible el hash roto, y lo mismo pasaba con una llave RSA corta en un
+intermedio. El escáner recorre la cadena completa y salta los autofirmados,
+que son las raíces.
+
+El código 19 de `openssl` tampoco es "certificado autofirmado": es "raíz
+autofirmada que esta máquina no reconoce". La hoja de
+`untrusted-root.badssl.com` es `CN=*.badssl.com`, emitida por otra entidad.
+Informarla como autofirmada era falso y además apuntaba al arreglo
+equivocado; ahora es `cert_raiz_no_confiable`, severidad media, y contempla
+que sea una CA interna legítima.
+
+### Un solo saludo puede no ser representativo
+
+Los hosts cortan conexiones de forma intermitente. La política de
+`escaneres/saludo.py`:
+
+- se reintenta **solo** una captura inservible, hasta tres veces;
+- una captura servible **no se reintenta nunca**: repetirla solo cambia el
+  nodo que contesta;
+- **cada intento deja su evidencia**, así que se puede sostener cuántas veces
+  se intentó y cómo terminó cada vez.
+
+Cuando el host respondió al segundo o tercer intento, el informe lo dice
+(`host_saludo_intermitente`) y aclara que los hallazgos salen de la captura
+que respondió, que es un problema de disponibilidad y no de criptografía.
+Cuando ningún intento trajo datos, lo dice también
+(`host_sin_saludo_tras_varios_intentos`): es la diferencia entre un host que
+nadie revisó y uno que se revisó tres veces sin obtener datos.
+
+### La ausencia de dato no es un cambio de estado
+
+Lo más fácil de equivocar en la comparación mes a mes, y lo que más daño hace
+en un informe. `no_evaluable` es el nivel más bajo de la escalera del
+indicador, así que compararlo por orden lo convierte en un escalón más. La
+versión anterior producía estas tres frases:
+
+```
+a.com: retrocedió de Intercambio híbrido a No evaluable
+a.com: mejoró de No evaluable a Intercambio clásico
+delta_avance = 50.0     (el avance crudo pasó de 50% a 100%)
+```
+
+- La primera decía que un host empeoró cuando lo único que pasó es que este
+  mes no se pudo leer. El host puede estar idéntico.
+- La segunda decía que un host **mejoró** al quedar en configuración clásica,
+  que es el estado vulnerable al que apunta todo el producto.
+- La tercera anunciaba cincuenta puntos de progreso sin que nadie tocara un
+  servidor: el host clásico dejó de responder, salió del denominador y el
+  porcentaje subió solo.
+
+Hoy `mejora` y `retroceso` existen solo cuando los dos meses son evaluables;
+lo demás es `sin_dato` o `primera_medida`, con su texto. El delta se calcula
+sobre `base_comparable`, los hosts medidos en los dos meses, y
+`fuera_de_comparacion` nombra a los que quedaron afuera para que la
+restricción no esconda a nadie.
+
+`estado.py` aplica la misma regla a los hallazgos: uno que desaparece solo
+está **resuelto** si el host respondió y aun así no apareció; si no respondió
+es `sin_dato`. "Resuelto" es una afirmación sobre el trabajo del cliente, no
+sobre una medición.
+
+### El producto también cambia entre dos meses
+
+La foto de una revisión guarda la versión de `pqd`. Si las dos revisiones
+salieron de versiones distintas, una diferencia puede venir del escáner y no
+del host, y la comparación lo advierte. No es hipotético: cuando el escáner
+de certificados empezó a mirar los intermedios, todos los hallazgos de la
+cadena habrían "aparecido" el mismo mes sin que nadie tocara un servidor.
+
+## Un detalle de la evidencia
+
+El identificador de una evidencia se deriva de su contenido. Dos intentos
+idénticos en el mismo segundo producen el mismo identificador, porque el
+archivo es byte a byte el mismo: no se pierde información, y el conteo de
+intentos vive en la bitácora de auditoría, que registra una entrada por
+intento.
+
+## Estado de las pruebas
+
+323 pruebas, ninguna toca la red. Cobertura total 99%, con `alcance.py`,
+`evidencia.py`, `certificado.py`, `correo.py`, `saludo.py`, `texto.py`,
+`revision.py`, `indicador.py` y `estado.py` al 100%.
+
+Varias de las guardas están comprobadas por alteración: al quitarlas, un
+número conocido de pruebas falla. Es la diferencia entre una prueba que
+describe el comportamiento y una que lo sostiene.
