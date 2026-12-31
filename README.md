@@ -40,6 +40,40 @@ alcance concreto y un criterio de avance antes de pasar a la siguiente.
 | [docs/07-roadmap-y-modelo.md](docs/07-roadmap-y-modelo.md) | Línea de tiempo, criterios de avance y modelo de ingresos |
 | [docs/08-el-codigo.md](docs/08-el-codigo.md) | El código que ya existe: mapa del paquete, cómo se revisa un host, cómo sale el informe, qué cambio merece aviso, quién puede mandar el mensaje mensual, cuándo le toca revisión a cada cliente y lo que aprendió contra la red de verdad |
 
+## Estado del desarrollo
+
+El plan está escrito por fases, pero el código no avanza en ese orden: lo que ya
+existe es el núcleo técnico de las fases 1 y 2, porque es la parte que se puede
+construir y verificar sin tener clientes todavía.
+
+| Pieza | Estado | Dónde |
+| --- | --- | --- |
+| Alcance autorizado aplicado en el código | Construido | `pqd/alcance.py` |
+| Bitácora de auditoría append-only | Construido | `pqd/auditoria.py` |
+| Almacén de evidencia con huella SHA-256 | Construido | `pqd/evidencia.py` |
+| Revisión externa de un host: TLS, grupo negociado y certificado | Construido | `pqd/revision.py`, `pqd/escaneres/` |
+| Correo y dominio (SPF, DKIM, DMARC) | Construido | `pqd/escaneres/correo.py` |
+| Indicador de avance poscuántico | Construido | `pqd/indicador.py` |
+| Foto de una revisión y comparación mes a mes | Construido | `pqd/estado.py` |
+| Informe en español con priorización y aprobación | Construido | `pqd/informe.py` |
+| Decisión de alerta: qué merece aviso y qué se descarta | Construido | `pqd/alerta.py` |
+| Borrador mensual del agente y política de aprobación | Construido | `pqd/mensual.py` |
+| Calendario de revisiones por cliente | Construido | `pqd/calendario.py` |
+| Banco de preguntas del cuestionario | **Bloqueado a propósito** | Depende del perfil de cliente que ninguna entrevista confirmó |
+| Envío del mensaje al cliente | Pendiente | La decisión y el borrador están; falta la capa que manda |
+| Cuestionario adaptativo, evaluación de proveedores, CBOM | Fase 3 | — |
+
+**Esto no significa que el producto esté validado.** Significa que el núcleo
+corre y está probado: 485 pruebas, ninguna toca la red, y los módulos donde
+viven las reglas no negociables están al 100% de cobertura. Lo que falta es
+justamente lo que no se puede escribir solo: entrevistas, pilotos, el contrato
+modelo revisado por un abogado y el precio. Mientras eso no exista, construir el
+cuestionario es la parte con más riesgo de desperdicio, y por eso está detenida
+a propósito y no por olvido.
+
+El detalle de cada módulo, con las decisiones que hay detrás, está en
+[docs/08-el-codigo.md](docs/08-el-codigo.md).
+
 ## Reglas no negociables
 
 Estas reglas valen para todas las fases y se aplican en el código, no solo en la

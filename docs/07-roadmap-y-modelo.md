@@ -42,6 +42,7 @@ conviene medir cuántos clientes se quedan después de los tres primeros meses.
 - [ ] Repartir tareas: quién arma las preguntas, quién el script de revisión externa
   y quién el informe.
 - [ ] Probar la revisión externa con 3 dominios propios, con OpenSSL 3.5 o superior.
-- [ ] Definir qué herramientas puede usar el agente y cómo se valida la lista de
-  dominios autorizados.
+- [x] Definir qué herramientas puede usar el agente y cómo se valida la lista de
+  dominios autorizados. Resuelto en el código: solo `openssl` y `dig`, de lectura,
+  y la lista se valida en `pqd/alcance.py` antes de cualquier conexión.
 - [ ] Definir el nombre y la oferta en una página para mostrar en las entrevistas.

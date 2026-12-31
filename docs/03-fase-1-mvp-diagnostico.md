@@ -32,10 +32,16 @@ ejemplo X25519MLKEM768) mirando el saludo inicial de la conexión.
 
 ## Entregables de desarrollo
 
-- Banco de preguntas del cuestionario (versión 1, fija).
-- Scripts de revisión externa sobre dominios autorizados, con validación de alcance.
-- Plantilla de informe en español con el esquema de priorización.
-- Almacén de evidencia: cada hallazgo guarda la salida de la herramienta.
+| Entregable | Estado |
+| --- | --- |
+| Banco de preguntas del cuestionario (versión 1, fija) | Detenido a propósito: su contenido y su profundidad dependen del perfil de cliente, que ninguna entrevista confirmó |
+| Scripts de revisión externa sobre dominios autorizados, con validación de alcance | Construido: `pqd/revision.py`, `pqd/escaneres/` y `pqd/alcance.py` |
+| Plantilla de informe en español con el esquema de priorización | Construido: `pqd/informe.py` |
+| Almacén de evidencia: cada hallazgo guarda la salida de la herramienta | Construido: `pqd/evidencia.py` |
+
+Los tres construidos salieron antes que el cuestionario a propósito: se pueden
+verificar contra servidores reales sin tener un solo cliente, y el cuestionario
+no.
 
 ## Criterio de avance
 

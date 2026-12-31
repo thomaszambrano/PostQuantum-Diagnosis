@@ -5,6 +5,12 @@ mes. Es la primera pieza verdaderamente agéntica y la que justifica la mensuali
 
 ## Qué se construye
 
+> **Estado:** el núcleo de esta fase está construido y probado. La revisión
+> programada vive en `pqd/calendario.py`, la comparación en `pqd/estado.py` y
+> `pqd/indicador.py`, la decisión de alerta en `pqd/alerta.py` y el borrador con
+> su aprobación en `pqd/mensual.py`. Falta la capa que manda el mensaje: la
+> decisión y el borrador quedan en estructuras que esa capa puede leer.
+
 - **Revisión programada.** Los escáneres de la vista externa corren en un calendario
   por cliente, siempre contra la lista de dominios autorizados.
 - **Comparación con el mes anterior.** El sistema guarda el estado de cada mes y
